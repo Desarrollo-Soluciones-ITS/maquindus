@@ -40,3 +40,10 @@ todo.md
 
 # Carpeta creada por error en DEV (STORAGE_ROOT con ruta Windows relativa)
 /C:\\Ruta\\Carpeta\\Proyecto Maquindus/
+
+# --- Agentes / memoria / MCP: SOLO esta máquina, nunca versionar ---
+/agent.md
+/rules.md
+/memory.md
+/opencode.jsonc
+/.opencode/

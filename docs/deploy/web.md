@@ -56,10 +56,11 @@ Locate the `php.ini` file in your `C:\PHP` folder.
 Modify the following settings to optimize PHP in your php.ini file
 
 ```ini
-max_execution_time = 90
-max_input_time = 90
+max_execution_time = 300
+max_input_time = 300
 memory_limit = 4028M
-post_max_size = 64M
+upload_max_filesize = 300M
+post_max_size = 320M
 ```
 
 3. Ensure the following extensions are enabled by uncommenting them or adding them if missing:

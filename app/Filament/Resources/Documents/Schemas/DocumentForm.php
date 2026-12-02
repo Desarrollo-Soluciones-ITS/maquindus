@@ -48,7 +48,7 @@ class DocumentForm
                 FileUpload::make('path')
                     ->label('Archivo')
                     ->disk('local')
-                    ->maxSize(51200)
+                    ->maxSize(307200) // 300 MB
                     ->hiddenOn(Operation::Edit)
                     ->directory(
                         function (Get $get, RelationManager $livewire) {
