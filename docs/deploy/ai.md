@@ -231,12 +231,12 @@ max_input_time = 120
 Filament facilita la subida de archivos. La configuración por defecto de PHP (2MB) es insuficiente.
 
 ```ini
-; Define el tamaño máximo de un archivo individual (ej. 300MB)
-upload_max_filesize = 300M
+; Define el tamaño máximo de un archivo individual (ej. 700MB)
+upload_max_filesize = 700M
 
 ; Define el tamaño total del envío (debe ser mayor que upload_max_filesize)
 ; Esto incluye todos los archivos subidos + los datos del formulario.
-post_max_size = 320M
+post_max_size = 720M
 
 ; Cantidad máxima de archivos en una sola petición (útil para subidas múltiples)
 max_file_uploads = 20

@@ -38,7 +38,7 @@ class FilesRelationManager extends RelationManager
                 FileUpload::make('path')
                     ->label('Archivo de nueva versión')
                     ->disk('local')
-                    ->maxSize(307200) // 300 MB
+                    ->maxSize(716800) // 700 MB (3x de 215.2 MB)
                     ->directory(
                         function (RelationManager $livewire) {
                             $document = $livewire->getOwnerRecord();
