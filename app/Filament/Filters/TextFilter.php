@@ -3,6 +3,7 @@
 namespace App\Filament\Filters;
 
 use Filament\Tables\Filters\SelectFilter;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use InvalidArgumentException;
@@ -16,8 +17,8 @@ use InvalidArgumentException;
 class TextFilter
 {
     /**
-     * @param array<string,string> $columns ['columna' => 'Etiqueta']
-     * @param class-string $model
+     * @param  array<string,string>  $columns  ['columna' => 'Etiqueta']
+     * @param  class-string  $model
      * @return array<SelectFilter>
      */
     public static function forColumns(array $columns, string $model): array
@@ -29,7 +30,7 @@ class TextFilter
     }
 
     /**
-     * @param class-string $model
+     * @param  class-string  $model
      */
     public static function make(string $column, string $label, string $model): SelectFilter
     {
@@ -39,14 +40,24 @@ class TextFilter
             if (static::relationIsMorphTo($model, $relation)) {
                 throw new InvalidArgumentException(
                     "El filtro '{$column}' usa una relación polimórfica (MorphTo) sobre {$model}: "
-                    . 'Filament genera SQL inválido en ese caso. '
-                    . 'Declara un SelectFilter explícito sobre la clave foránea (por ejemplo con ->options()).'
+                    .'Filament genera SQL inválido en ese caso. '
+                    .'Declara un SelectFilter explícito sobre la clave foránea (por ejemplo con ->options()).'
                 );
             }
 
             return SelectFilter::make($column)
                 ->label($label)
-                ->relationship($relation, $relatedColumn)
+                ->relationship(
+                    name: $relation,
+                    titleAttribute: $relatedColumn,
+                    // Filament tipa la etiqueta de cada opción como Htmlable|string: un
+                    // registro con la columna título en NULL provoca TypeError al pintar
+                    // el select (Select::isOptionDisabled()) y tumba la página con 500.
+                    // Se excluyen del listado de opciones.
+                    modifyQueryUsing: fn (Builder $query) => $query
+                        ->whereNotNull($query->qualifyColumn($relatedColumn))
+                        ->where($query->qualifyColumn($relatedColumn), '!=', ''),
+                )
                 ->searchable()
                 ->preload()
                 ->multiple();
@@ -61,6 +72,7 @@ class TextFilter
                     ->select($column)
                     ->distinct()
                     ->whereNotNull($column)
+                    ->where($column, '!=', '')
                     ->orderBy($column)
                     ->pluck($column, $column)
                     ->all()

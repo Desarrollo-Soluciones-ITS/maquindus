@@ -254,6 +254,38 @@ class SuppliersDoctor extends Command
                 ->count(),
         ));
 
+        $this->guard('Etiquetas de filtro nulas o vacías', function () {
+            $targets = [
+                'equipment' => 'name',
+                'parts' => 'name',
+                'suppliers' => 'name',
+                'people' => 'name',
+                'documents' => 'name',
+                'users' => 'name',
+                'roles' => 'name',
+            ];
+
+            $problems = [];
+
+            foreach ($targets as $table => $column) {
+                if (! Schema::hasTable($table) || ! Schema::hasColumn($table, $column)) {
+                    continue;
+                }
+
+                $count = DB::table($table)
+                    ->where(fn ($query) => $query->whereNull($column)->orWhere($column, ''))
+                    ->count();
+
+                if ($count > 0) {
+                    $problems[] = "{$table}.{$column}={$count}";
+                }
+            }
+
+            return $problems === []
+                ? 'ninguna'
+                : 'FALLA: '.implode(' ', $problems).' (usar labels:hunt para rastrear el origen)';
+        });
+
         $this->guard('Pivotes huérfanos (supplier_id inexistente)', function () {
             $parts = [];
 
@@ -504,7 +536,7 @@ class SuppliersDoctor extends Command
 
             $this->results[] = [
                 'check' => $check,
-                'status' => 'FAIL',
+                'status' => 'CRASH',
                 'detail' => get_class($e).$httpStatus.': '.($e->getMessage() ?: '(sin mensaje)').' @ '.$this->firstAppFrame($e),
             ];
         }
@@ -512,9 +544,11 @@ class SuppliersDoctor extends Command
         $last = $this->results[array_key_last($this->results)];
 
         if (! $this->option('json')) {
-            $tag = $last['status'] === 'OK'
-                ? '<fg=green>OK</>'
-                : '<fg=red>CRASH</>';
+            $tag = match ($last['status']) {
+                'OK' => '<fg=green>OK</>',
+                'FAIL' => '<fg=red>FALLA</>',
+                default => '<fg=red>CRASH</>',
+            };
 
             $this->line(sprintf('  %-12s %s — %s', $tag, $last['check'], $last['detail']));
         }
