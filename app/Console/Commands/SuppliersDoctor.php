@@ -4,7 +4,12 @@ namespace App\Console\Commands;
 
 use App\Models\Permission;
 use App\Models\Supplier;
+use App\Models\User;
 use Illuminate\Console\Command;
+use Illuminate\Contracts\Debug\ExceptionHandler;
+use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Throwable;
@@ -24,7 +29,10 @@ class SuppliersDoctor extends Command
 {
     protected $signature = 'suppliers:doctor
                             {--json : Emitir el informe completo en JSON}
-                            {--rows=50 : Cantidad de proveedores a simular en el render del listado}';
+                            {--rows=50 : Cantidad de proveedores a simular en el render del listado}
+                            {--render : Ejecutar un GET interno al listado y reportar el status real}
+                            {--user= : Email del usuario con el que simular el GET (por defecto, uno con suppliers.view)}
+                            {--log=0 : Mostrar las últimas N entradas ERROR de storage/logs/laravel.log}';
 
     protected $description = 'Diagnóstico de solo lectura del módulo Proveedores (falla 500 en el listado).';
 
@@ -71,6 +79,8 @@ class SuppliersDoctor extends Command
         $this->sectionPermissions();
         $this->sectionData();
         $this->sectionRender();
+        $this->sectionLog();
+        $this->sectionHttp();
 
         return $this->renderReport();
     }
@@ -328,6 +338,139 @@ class SuppliersDoctor extends Command
         });
     }
 
+    protected function sectionLog(): void
+    {
+        $limit = (int) $this->option('log');
+
+        if ($limit <= 0) {
+            return;
+        }
+
+        $this->section('Últimas entradas ERROR del log');
+
+        $this->guard('storage/logs/laravel.log', function () use ($limit) {
+            $path = storage_path('logs/laravel.log');
+
+            if (! is_file($path)) {
+                return 'no existe';
+            }
+
+            if (! is_readable($path)) {
+                return 'no legible por el usuario que ejecuta el proceso';
+            }
+
+            $handle = fopen($path, 'r');
+
+            if ($handle === false) {
+                return 'no se pudo abrir';
+            }
+
+            $read = min((int) filesize($path), 2 * 1024 * 1024);
+            fseek($handle, -$read, SEEK_END);
+            $tail = (string) fread($handle, $read);
+            fclose($handle);
+
+            $errors = array_values(array_filter(
+                preg_split('/\R/', $tail) ?: [],
+                fn (string $line) => str_contains($line, '.ERROR'),
+            ));
+
+            $errors = array_slice($errors, -$limit);
+
+            if ($errors === []) {
+                return 'sin líneas .ERROR en los últimos 2 MB';
+            }
+
+            $this->newLine();
+
+            foreach ($errors as $line) {
+                $this->line('   <fg=red>'.mb_substr(trim($line), 0, 500).'</>');
+            }
+
+            return count($errors).' entrada(s) encontradas';
+        });
+    }
+
+    /**
+     * Ejecuta un GET real contra el listado usando el kernel HTTP de la app.
+     * Con el manejador de excepciones sustituido, cualquier error se propaga
+     * a la consola en lugar de convertirse en una página 500 muda.
+     */
+    protected function sectionHttp(): void
+    {
+        if (! $this->option('render')) {
+            return;
+        }
+
+        $this->section('Render HTTP interno del listado');
+
+        $this->guard('GET del listado', function () {
+            $user = $this->resolveDoctorUser();
+
+            if (! $user) {
+                return 'FALLA: no hay usuarios para simular';
+            }
+
+            Auth::login($user);
+
+            $url = route('filament.dashboard.resources.suppliers.index');
+            $request = Request::create($url, 'GET');
+            $request->setLaravelSession(app('session.store'));
+
+            $originalHandler = app(ExceptionHandler::class);
+
+            app()->instance(ExceptionHandler::class, new class implements ExceptionHandler
+            {
+                public function report(Throwable $e) {}
+
+                public function shouldReport(Throwable $e)
+                {
+                    return false;
+                }
+
+                public function render($request, Throwable $e)
+                {
+                    throw $e;
+                }
+
+                public function renderForConsole($output, Throwable $e)
+                {
+                    throw $e;
+                }
+            });
+
+            try {
+                $status = app(HttpKernel::class)->handle($request)->getStatusCode();
+            } finally {
+                app()->instance(ExceptionHandler::class, $originalHandler);
+            }
+
+            $detail = sprintf(
+                'usuario=%s rol=%s status=%d',
+                $user->email,
+                $user->role?->name ?? 'sin rol',
+                $status,
+            );
+
+            return $status >= 400 ? 'FALLA: '.$detail : $detail;
+        });
+    }
+
+    protected function resolveDoctorUser(): ?User
+    {
+        $email = $this->option('user');
+
+        if (filled($email)) {
+            return User::query()->where('email', $email)->first();
+        }
+
+        $withAccess = User::query()
+            ->whereHas('role.permissions', fn ($query) => $query->where('slug', 'suppliers.view'))
+            ->first();
+
+        return $withAccess ?? User::query()->first();
+    }
+
     // ---------------------------------------------------------------------
     // Utilidades
     // ---------------------------------------------------------------------
@@ -348,13 +491,21 @@ class SuppliersDoctor extends Command
     protected function guard(string $check, callable $probe): void
     {
         try {
-            $detail = $probe();
-            $this->results[] = ['check' => $check, 'status' => 'OK', 'detail' => (string) ($detail ?? '')];
+            $detail = (string) ($probe() ?? '');
+            $this->results[] = [
+                'check' => $check,
+                'status' => str_starts_with($detail, 'FALLA:') ? 'FAIL' : 'OK',
+                'detail' => $detail,
+            ];
         } catch (Throwable $e) {
+            $httpStatus = $e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface
+                ? ' [HTTP '.$e->getStatusCode().']'
+                : '';
+
             $this->results[] = [
                 'check' => $check,
                 'status' => 'FAIL',
-                'detail' => get_class($e).': '.$e->getMessage().' @ '.$this->firstAppFrame($e),
+                'detail' => get_class($e).$httpStatus.': '.($e->getMessage() ?: '(sin mensaje)').' @ '.$this->firstAppFrame($e),
             ];
         }
 
@@ -375,6 +526,10 @@ class SuppliersDoctor extends Command
 
         foreach ($e->getTrace() as $frame) {
             $file = $frame['file'] ?? null;
+
+            if ($file && $file === __FILE__) {
+                continue;
+            }
 
             if ($file && str_starts_with($file, $root) && ! str_contains($file, 'vendor')) {
                 return str_replace($root, '', $file).':'.($frame['line'] ?? '?');
